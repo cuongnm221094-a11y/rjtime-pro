@@ -1,0 +1,20 @@
+# Python / Virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# PyInstaller build outputs
+build/
+dist/
+*.spec
+
+# Runtime local data (SQLite DB, backups, exports)
+data/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
