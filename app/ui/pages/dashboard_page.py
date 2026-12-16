@@ -1,10 +1,10 @@
-"""Trang Tổng quan (Dashboard) — KPI nhân sự, trạng thái máy chấm công và lượt chấm mới nhất."""
+"""Trang chủ (Tổng quan) phong cách Ronald Jack Pro: Quy trình 4 bước, KPI và trạng thái máy."""
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -17,8 +17,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.config import PUNCH_STATES, VERIFY_MODES
+from app.config import VERIFY_MODES
 from app.database.db import Database
+from app.ui.icons import make_icon
 
 
 class _KpiCard(QFrame):
@@ -26,18 +27,18 @@ class _KpiCard(QFrame):
         super().__init__()
         self.setObjectName("kpiCard")
         self.setStyleSheet(
-            f"#kpiCard {{ background: #FFFFFF; border: 1px solid #E2E8F0; "
-            f"border-left: 4px solid {accent_color}; border-radius: 10px; padding: 10px; }}"
+            f"#kpiCard {{ background: #FFFFFF; border: 1px solid #B3CBE6; "
+            f"border-left: 4px solid {accent_color}; border-radius: 6px; padding: 8px 10px; }}"
         )
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 4, 6, 4)
-        layout.setSpacing(4)
+        layout.setContentsMargins(6, 2, 6, 2)
+        layout.setSpacing(2)
         self.lbl_title = QLabel(title)
         self.lbl_title.setProperty("class", "KpiLabel")
         self.lbl_value = QLabel("0")
         self.lbl_value.setProperty("class", "KpiValue")
         self.lbl_sub = QLabel("")
-        self.lbl_sub.setStyleSheet("color: #64748B; font-size: 11px;")
+        self.lbl_sub.setStyleSheet("color: #4A6482; font-size: 11px;")
         layout.addWidget(self.lbl_title)
         layout.addWidget(self.lbl_value)
         layout.addWidget(self.lbl_sub)
@@ -57,40 +58,64 @@ class DashboardPage(QWidget):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 18)
-        root.setSpacing(14)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(10)
 
-        # Header
-        header_row = QHBoxLayout()
-        title_box = QVBoxLayout()
-        self.lbl_company = QLabel("Tổng quan hệ thống chấm công")
-        self.lbl_company.setProperty("class", "PageTitle")
-        self.lbl_company.setStyleSheet("font-size: 17px; font-weight: 700; color: #0F172A;")
+        # Banner công ty + Quy trình 4 bước chuẩn Ronald Jack Pro
+        banner = QFrame()
+        banner.setObjectName("HomeBanner")
+        banner.setStyleSheet(
+            "#HomeBanner { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1E4278, stop:1 #2B6CB0); "
+            "border-radius: 6px; padding: 10px 14px; }"
+        )
+        b_layout = QVBoxLayout(banner)
+        b_layout.setContentsMargins(6, 4, 6, 4)
+        b_layout.setSpacing(8)
+
+        top_info = QHBoxLayout()
+        tbox = QVBoxLayout()
+        tbox.setSpacing(2)
+        self.lbl_company = QLabel("CÔNG TY TNHH CÔNG NGHỆ & GIẢI PHÁP VIỆT NAM")
+        self.lbl_company.setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: 700;")
         self.lbl_date = QLabel(f"Hôm nay: {datetime.now().strftime('%d/%m/%Y')}")
-        self.lbl_date.setProperty("class", "PageSubtitle")
-        title_box.addWidget(self.lbl_company)
-        title_box.addWidget(self.lbl_date)
-        header_row.addLayout(title_box, 1)
-
-        btn_sync = QPushButton("Tải máy chấm công")
-        btn_sync.setProperty("class", "PrimaryButton")
-        btn_sync.clicked.connect(lambda: self.navigate_requested.emit(1))
-
-        btn_report = QPushButton("Tính công / Excel")
-        btn_report.setProperty("class", "SuccessButton")
-        btn_report.clicked.connect(lambda: self.navigate_requested.emit(5))
+        self.lbl_date.setStyleSheet("color: #DBEAFE; font-size: 12px;")
+        tbox.addWidget(self.lbl_company)
+        tbox.addWidget(self.lbl_date)
+        top_info.addLayout(tbox, 1)
 
         btn_refresh = QPushButton("Làm mới")
+        btn_refresh.setIcon(make_icon("refresh", 16))
         btn_refresh.clicked.connect(self.refresh)
+        top_info.addWidget(btn_refresh)
+        b_layout.addLayout(top_info)
 
-        header_row.addWidget(btn_sync)
-        header_row.addWidget(btn_report)
-        header_row.addWidget(btn_refresh)
-        root.addLayout(header_row)
+        # Quy trình 4 bước sử dụng nhanh
+        steps_row = QHBoxLayout()
+        steps_row.setSpacing(8)
+        workflow_steps = [
+            ("Bước 1: Kết nối && Tải máy chấm công", "download_att", 1),
+            ("Bước 2: Quản lý Phòng ban && Nhân viên", "employees", 2),
+            ("Bước 3: Khai báo Ca && Sắp xếp lịch", "schedule", 3),
+            ("Bước 4: Xem công && Xuất báo biểu Excel", "excel", 5),
+        ]
+        for label, icon_name, target_idx in workflow_steps:
+            btn = QPushButton(label)
+            btn.setIcon(make_icon(icon_name, 20))
+            btn.setIconSize(QSize(18, 18))
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setStyleSheet(
+                "QPushButton { background: rgba(255,255,255,0.95); color: #152B49; border: 1px solid #93C5FD; "
+                "border-radius: 5px; padding: 7px 10px; font-weight: 700; font-size: 12px; text-align: left; }"
+                "QPushButton:hover { background: #FFF8DC; border-color: #D9A74A; }"
+            )
+            btn.clicked.connect(lambda _checked=False, idx=target_idx: self.navigate_requested.emit(idx))
+            steps_row.addWidget(btn)
+        b_layout.addLayout(steps_row)
+        root.addWidget(banner)
 
         # KPI Row
         kpi_row = QHBoxLayout()
-        kpi_row.setSpacing(12)
+        kpi_row.setSpacing(10)
         self.kpi_emp = _KpiCard("Nhân sự đang làm việc", "#2563EB")
         self.kpi_today = _KpiCard("Đã chấm công hôm nay", "#059669")
         self.kpi_devices = _KpiCard("Máy chấm công", "#D97706")
@@ -101,40 +126,38 @@ class DashboardPage(QWidget):
 
         # Bottom split: Device Status + Recent Punches
         body_row = QHBoxLayout()
-        body_row.setSpacing(14)
+        body_row.setSpacing(10)
 
-        # Left panel: Devices
         dev_card = QFrame()
         dev_card.setProperty("class", "Card")
         dev_layout = QVBoxLayout(dev_card)
-        dev_layout.setContentsMargins(12, 12, 12, 12)
-        dev_title = QLabel("Trạng thái Máy chấm công (LAN / ADMS / Giả lập)")
-        dev_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #1E3A5F;")
+        dev_layout.setContentsMargins(10, 10, 10, 10)
+        dev_title = QLabel("Danh sách Máy chấm công (LAN / ADMS / Giả lập)")
+        dev_title.setStyleSheet("font-size: 13px; font-weight: 700; color: #1E4278;")
         dev_layout.addWidget(dev_title)
 
         self.dev_table = QTableWidget(0, 4)
-        self.dev_table.setHorizontalHeaderLabels(["Tên máy", "Chế độ", "IP / SN", "Trạng thái"])
+        self.dev_table.setHorizontalHeaderLabels(["Tên máy chấm công", "Chế độ", "IP / Serial", "Trạng thái"])
         self.dev_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.dev_table.setColumnWidth(1, 82)
-        self.dev_table.setColumnWidth(2, 125)
-        self.dev_table.setColumnWidth(3, 120)
+        self.dev_table.setColumnWidth(2, 128)
+        self.dev_table.setColumnWidth(3, 125)
         self.dev_table.verticalHeader().setVisible(False)
         self.dev_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.dev_table.setAlternatingRowColors(True)
         dev_layout.addWidget(self.dev_table)
         body_row.addWidget(dev_card, 5)
 
-        # Right panel: Latest punches
         log_card = QFrame()
         log_card.setProperty("class", "Card")
         log_layout = QVBoxLayout(log_card)
-        log_layout.setContentsMargins(12, 12, 12, 12)
-        log_title = QLabel("Lượt chấm công gần đây nhất")
-        log_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #1E3A5F;")
+        log_layout.setContentsMargins(10, 10, 10, 10)
+        log_title = QLabel("Dữ liệu chấm công vào/ra gần đây nhất")
+        log_title.setStyleSheet("font-size: 13px; font-weight: 700; color: #1E4278;")
         log_layout.addWidget(log_title)
 
         self.log_table = QTableWidget(0, 4)
-        self.log_table.setHorizontalHeaderLabels(["Thời gian", "Họ và tên", "Xác thực", "Nguồn"])
+        self.log_table.setHorizontalHeaderLabels(["Thời gian chấm", "Họ và tên (ID)", "Xác thực", "Nguồn"])
         self.log_table.setColumnWidth(0, 145)
         self.log_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.log_table.setColumnWidth(2, 85)
@@ -149,9 +172,9 @@ class DashboardPage(QWidget):
 
     def refresh(self) -> None:
         company = self.db.get_company_info()
-        self.lbl_company.setText(company.get("name") or "Tổng quan hệ thống chấm công")
+        self.lbl_company.setText((company.get("name") or "PHẦN MỀM CHẤM CÔNG RJTIME PRO").upper())
         self.lbl_date.setText(
-            f"Hôm nay: {datetime.now().strftime('%d/%m/%Y')}  •  {company.get('address', '')}"
+            f"Hôm nay: {datetime.now().strftime('%d/%m/%Y')}  •  {company.get('address', '')}  •  ĐT: {company.get('phone', '')}"
         )
 
         stats = self.db.get_dashboard_stats()
@@ -169,10 +192,9 @@ class DashboardPage(QWidget):
         )
         self.kpi_logs.set_value(
             f"{stats['total_logs']:,}",
-            "Dữ liệu lưu trong SQLite nội bộ",
+            "Lưu trữ trong SQLite nội bộ",
         )
 
-        # Devices
         devices = self.db.list_devices()
         self.dev_table.setRowCount(len(devices))
         for r, dev in enumerate(devices):
@@ -185,7 +207,6 @@ class DashboardPage(QWidget):
                 st_item.setForeground(Qt.darkGreen)
             self.dev_table.setItem(r, 3, st_item)
 
-        # Recent logs
         logs = self.db.list_attendance_logs(limit=25)
         self.log_table.setRowCount(len(logs))
         for r, log in enumerate(logs):

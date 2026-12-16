@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 APP_NAME = "RJTime Pro"
-APP_SUBTITLE = "Phần Mềm Quản Lý Chấm Công Chuyên Nghiệp"
-APP_VERSION = "1.0.0"
+APP_SUBTITLE = "Phần Mềm Quản Lý Chấm Công (Chuẩn Ronald Jack Pro)"
+APP_VERSION = "2.0.0"
 
 # Xác định thư mục gốc ứng dụng (hỗ trợ cả chạy script và đóng gói PyInstaller .exe)
 if getattr(sys, "frozen", False):

@@ -1,4 +1,9 @@
-"""Trang Tính công & Xem báo cáo (Tổng hợp tháng, Ma trận 1..31, Chi tiết ngày) + Xuất Excel (.xlsx)."""
+"""Trang Xem công và Xuất báo biểu chuẩn bố cục Ronald Jack Pro.
+
+Bố cục 2 cột đặc trưng của Ronald Jack Pro:
+- Cột trái: Cây Phòng ban + Danh sách Nhân viên tích chọn (CheckBox Chọn tất cả / Từng nhân viên)
+- Cột phải: Chọn Từ ngày -> Đến ngày + Nút 'Xem công' + 'Xuất lưới ra Excel' + 3 tab báo biểu
+"""
 
 from __future__ import annotations
 
@@ -6,21 +11,26 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QComboBox,
     QDateEdit,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QSplitter,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -34,6 +44,7 @@ from app.engine.calculator import (
     weekday_vi,
 )
 from app.engine.excel_exporter import export_attendance_excel
+from app.ui.icons import make_icon
 
 
 class ReportsPage(QWidget):
@@ -41,42 +52,90 @@ class ReportsPage(QWidget):
         super().__init__(parent)
         self.db = db
         self.calculator = AttendanceCalculator(db)
+        self._selected_dept_id: int | None = None
         self._results: list[dict[str, Any]] = []
         self._build_ui()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 18)
-        root.setSpacing(12)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
 
-        title = QLabel("Tính công & Xuất Báo cáo Excel")
-        title.setProperty("class", "PageTitle")
-        sub = QLabel("Tổng hợp ngày công, đi trễ, về sớm, tăng ca (TC1/TC2/TC3), bảng công ma trận theo ngày và xuất Excel chuẩn Ronald Jack Pro")
-        sub.setProperty("class", "PageSubtitle")
-        root.addWidget(title)
-        root.addWidget(sub)
+        splitter = QSplitter(Qt.Horizontal)
 
-        # Toolbar card
+        # ==============================================================
+        # LEFT PANEL: CÂY PHÒNG BAN + DANH SÁCH TÍCH CHỌN NHÂN VIÊN
+        # ==============================================================
+        left_card = QFrame()
+        left_card.setProperty("class", "Card")
+        left_card.setMinimumWidth(250)
+        left_layout = QVBoxLayout(left_card)
+        left_layout.setContentsMargins(8, 8, 8, 8)
+        left_layout.setSpacing(6)
+
+        lbl_tree = QLabel("1. Chọn Công ty / Phòng ban")
+        lbl_tree.setStyleSheet("font-weight: 700; color: #1E4278;")
+        left_layout.addWidget(lbl_tree)
+
+        self.dept_tree = QTreeWidget()
+        self.dept_tree.setHeaderHidden(True)
+        self.dept_tree.setMaximumHeight(185)
+        self.dept_tree.itemClicked.connect(self._on_dept_clicked)
+        left_layout.addWidget(self.dept_tree)
+
+        lbl_emps = QLabel("2. Chọn Nhân viên xem công")
+        lbl_emps.setStyleSheet("font-weight: 700; color: #1E4278;")
+        left_layout.addWidget(lbl_emps)
+
+        self.emp_search = QLineEdit()
+        self.emp_search.setPlaceholderText("Tìm nhanh mã NV / họ tên...")
+        self.emp_search.textChanged.connect(self._load_employee_checklist)
+        left_layout.addWidget(self.emp_search)
+
+        chk_row = QHBoxLayout()
+        btn_all = QPushButton("Chọn tất cả")
+        btn_all.clicked.connect(lambda: self._check_all(True))
+        btn_none = QPushButton("Bỏ chọn")
+        btn_none.clicked.connect(lambda: self._check_all(False))
+        chk_row.addWidget(btn_all)
+        chk_row.addWidget(btn_none)
+        left_layout.addLayout(chk_row)
+
+        self.emp_checklist = QListWidget()
+        left_layout.addWidget(self.emp_checklist, 1)
+
+        splitter.addWidget(left_card)
+
+        # ==============================================================
+        # RIGHT PANEL: THANH LỌC NGÀY + 3 TAB BÁO BIỂU
+        # ==============================================================
+        right_panel = QWidget()
+        right_layout = QVBoxLayout(right_panel)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(8)
+
         bar_card = QFrame()
         bar_card.setProperty("class", "Card")
         bar_layout = QHBoxLayout(bar_card)
-        bar_layout.setContentsMargins(12, 10, 12, 10)
+        bar_layout.setContentsMargins(10, 8, 10, 8)
+        bar_layout.setSpacing(8)
 
         today = QDate.currentDate()
         self.from_date = QDateEdit(QDate(today.year(), today.month(), 1))
         self.to_date = QDateEdit(today)
         for de in (self.from_date, self.to_date):
             de.setCalendarPopup(True)
-            de.setDisplayFormat("yyyy-MM-dd")
+            de.setDisplayFormat("dd/MM/yyyy")
 
-        self.dept_combo = QComboBox()
-        self.dept_combo.setMinimumWidth(160)
-
-        btn_calc = QPushButton("Tính công")
+        btn_calc = QPushButton("Xem công")
+        btn_calc.setIcon(make_icon("report", 18))
+        btn_calc.setIconSize(QSize(16, 16))
         btn_calc.setProperty("class", "PrimaryButton")
         btn_calc.clicked.connect(self.calculate_and_show)
 
-        btn_export = QPushButton("Xuất Excel (.xlsx)")
+        btn_export = QPushButton("Xuất lưới ra Excel (.xlsx)")
+        btn_export.setIcon(make_icon("excel", 18))
+        btn_export.setIconSize(QSize(16, 16))
         btn_export.setProperty("class", "SuccessButton")
         btn_export.clicked.connect(self.export_excel)
 
@@ -84,16 +143,17 @@ class ReportsPage(QWidget):
         bar_layout.addWidget(self.from_date)
         bar_layout.addWidget(QLabel("Đến ngày:"))
         bar_layout.addWidget(self.to_date)
-        bar_layout.addWidget(QLabel("Phòng ban:"))
-        bar_layout.addWidget(self.dept_combo)
-        bar_layout.addStretch()
         bar_layout.addWidget(btn_calc)
         bar_layout.addWidget(btn_export)
-        root.addWidget(bar_card)
+        bar_layout.addStretch()
+        right_layout.addWidget(bar_card)
 
-        self.lbl_summary_bar = QLabel("Bấm 'Tính công & Xem bảng công' để tính toán theo dữ liệu mới nhất.")
-        self.lbl_summary_bar.setStyleSheet("color: #1E3A5F; font-weight: 600; padding: 2px 4px;")
-        root.addWidget(self.lbl_summary_bar)
+        self.lbl_summary_bar = QLabel("Chọn phòng ban / nhân viên bên trái rồi bấm 'Xem công'.")
+        self.lbl_summary_bar.setStyleSheet(
+            "background: #E8F1FC; border: 1px solid #B3CBE6; border-radius: 4px; "
+            "color: #1E4278; font-weight: 700; padding: 5px 10px;"
+        )
+        right_layout.addWidget(self.lbl_summary_bar)
 
         # Report tabs
         self.tabs = QTabWidget()
@@ -116,7 +176,7 @@ class ReportsPage(QWidget):
         self.mat_table = QTableWidget(0, 5)
         self.mat_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.mat_table.verticalHeader().setVisible(False)
-        self.tabs.addTab(self.mat_table, "2. Bảng Công Ma Trận Theo Ngày")
+        self.tabs.addTab(self.mat_table, "2. Bảng Công Ma Trận (1-31)")
 
         # Tab 3: Chi tiết từng ngày
         self.det_table = QTableWidget(0, 17)
@@ -132,35 +192,95 @@ class ReportsPage(QWidget):
         self.det_table.setAlternatingRowColors(True)
         self.tabs.addTab(self.det_table, "3. Chi Tiết Chấm Công Từng Ngày")
 
-        root.addWidget(self.tabs, 1)
+        right_layout.addWidget(self.tabs, 1)
+        splitter.addWidget(right_panel)
+        splitter.setSizes([285, 1020])
+        root.addWidget(splitter, 1)
 
     def refresh(self) -> None:
-        current_dept = self.dept_combo.currentData()
-        self.dept_combo.clear()
-        self.dept_combo.addItem("Tất cả phòng ban", None)
-        for d in self.db.list_departments():
-            self.dept_combo.addItem(f"{d['code']} - {d['name']}", d["id"])
-        if current_dept is not None:
-            idx = self.dept_combo.findData(current_dept)
-            if idx >= 0:
-                self.dept_combo.setCurrentIndex(idx)
+        self._load_department_tree()
+        self._load_employee_checklist()
         self.calculate_and_show()
+
+    def _load_department_tree(self) -> None:
+        depts = self.db.list_departments()
+        self.dept_tree.clear()
+
+        company = self.db.get_company_info()
+        root_item = QTreeWidgetItem([f"{company.get('name', 'Công ty')} (Tất cả)"])
+        root_item.setIcon(0, make_icon("company", 16))
+        root_item.setData(0, Qt.UserRole, None)
+        self.dept_tree.addTopLevelItem(root_item)
+
+        nodes: dict[int, QTreeWidgetItem] = {}
+        for d in depts:
+            node = QTreeWidgetItem([f"{d['name']} ({d['employee_count']})"])
+            node.setIcon(0, make_icon("department", 16))
+            node.setData(0, Qt.UserRole, d["id"])
+            nodes[d["id"]] = node
+
+        for d in depts:
+            node = nodes[d["id"]]
+            pid = d.get("parent_id")
+            if pid and pid in nodes:
+                nodes[pid].addChild(node)
+            else:
+                root_item.addChild(node)
+
+        self.dept_tree.expandAll()
+
+    def _on_dept_clicked(self, item: QTreeWidgetItem) -> None:
+        self._selected_dept_id = item.data(0, Qt.UserRole)
+        self._load_employee_checklist()
+        self.calculate_and_show()
+
+    def _load_employee_checklist(self) -> None:
+        emps = self.db.list_employees(
+            department_id=self._selected_dept_id,
+            search=self.emp_search.text(),
+            active_only=True,
+        )
+        self.emp_checklist.clear()
+        for e in emps:
+            item = QListWidgetItem(f"{e['emp_code']} - {e['full_name']}")
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked)
+            item.setData(Qt.UserRole, e["id"])
+            self.emp_checklist.addItem(item)
+
+    def _check_all(self, checked: bool) -> None:
+        state = Qt.Checked if checked else Qt.Unchecked
+        for i in range(self.emp_checklist.count()):
+            self.emp_checklist.item(i).setCheckState(state)
+
+    def _checked_employee_ids(self) -> set[int]:
+        ids: set[int] = set()
+        for i in range(self.emp_checklist.count()):
+            item = self.emp_checklist.item(i)
+            if item.checkState() == Qt.Checked:
+                ids.add(int(item.data(Qt.UserRole)))
+        return ids
 
     def calculate_and_show(self) -> None:
         start_str = self.from_date.date().toString("yyyy-MM-dd")
         end_str = self.to_date.date().toString("yyyy-MM-dd")
-        dept_id = self.dept_combo.currentData()
+        checked_ids = self._checked_employee_ids()
 
         try:
-            self._results = self.calculator.calculate_range(
+            all_res = self.calculator.calculate_range(
                 start_date=start_str,
                 end_date=end_str,
-                department_id=dept_id,
+                department_id=self._selected_dept_id,
                 save_to_db=True,
             )
         except Exception as exc:
             QMessageBox.warning(self, "Lỗi tính công", str(exc))
             return
+
+        if checked_ids:
+            self._results = [r for r in all_res if r["employee_id"] in checked_ids]
+        else:
+            self._results = []
 
         self._render_summary()
         self._render_matrix(start_str, end_str)
@@ -171,8 +291,8 @@ class ReportsPage(QWidget):
         total_missing = sum(1 for r in self._results if r.get("symbol") == "THIEU")
         total_absent = sum(1 for r in self._results if r.get("symbol") == "V")
         self.lbl_summary_bar.setText(
-            f"Kỳ công {start_str} → {end_str}  |  {total_emps} nhân viên  |  "
-            f"Tổng công: {total_units}  |  Vắng: {total_absent} ngày  |  Thiếu lượt chấm: {total_missing}"
+            f"Kỳ công: {self.from_date.date().toString('dd/MM/yyyy')} → {self.to_date.date().toString('dd/MM/yyyy')}  |  "
+            f"Đã chọn: {total_emps} nhân viên  |  Tổng công: {total_units}  |  Vắng: {total_absent} ngày  |  Thiếu chấm: {total_missing}"
         )
 
     def _render_summary(self) -> None:
@@ -211,12 +331,12 @@ class ReportsPage(QWidget):
         self.mat_table.setHorizontalHeaderLabels(headers)
         self.mat_table.setRowCount(len(rows))
 
-        self.mat_table.setColumnWidth(0, 75)
-        self.mat_table.setColumnWidth(1, 185)
+        self.mat_table.setColumnWidth(0, 70)
+        self.mat_table.setColumnWidth(1, 165)
         for col_i in range(2, 2 + len(dates)):
-            self.mat_table.setColumnWidth(col_i, 44)
-        self.mat_table.setColumnWidth(2 + len(dates), 78)
-        self.mat_table.setColumnWidth(3 + len(dates), 64)
+            self.mat_table.setColumnWidth(col_i, 48)
+        self.mat_table.setColumnWidth(2 + len(dates), 76)
+        self.mat_table.setColumnWidth(3 + len(dates), 62)
 
         for r, item in enumerate(rows):
             self.mat_table.setItem(r, 0, QTableWidgetItem(item["emp_code"]))
@@ -244,12 +364,12 @@ class ReportsPage(QWidget):
 
             c_u = QTableWidgetItem(f"{item['total_work_units']:.2f}")
             c_u.setTextAlignment(Qt.AlignCenter)
-            c_u.setBackground(QColor("#EBF4FF"))
+            c_u.setBackground(QColor("#E8F1FC"))
             self.mat_table.setItem(r, 2 + len(dates), c_u)
 
             c_o = QTableWidgetItem(f"{item['total_ot_hours']:.1f}")
             c_o.setTextAlignment(Qt.AlignCenter)
-            c_o.setBackground(QColor("#EBF4FF"))
+            c_o.setBackground(QColor("#E8F1FC"))
             self.mat_table.setItem(r, 3 + len(dates), c_o)
 
     def _render_detail(self) -> None:
@@ -279,6 +399,9 @@ class ReportsPage(QWidget):
     def export_excel(self) -> None:
         if not self._results:
             self.calculate_and_show()
+        if not self._results:
+            QMessageBox.information(self, "Chưa có dữ liệu", "Vui lòng tích chọn ít nhất 1 nhân viên bên trái để xuất Excel.")
+            return
         start_str = self.from_date.date().toString("yyyy-MM-dd")
         end_str = self.to_date.date().toString("yyyy-MM-dd")
         default_name = f"BangChamCong_{start_str}_den_{end_str}_{datetime.now().strftime('%H%M')}.xlsx"
@@ -297,7 +420,7 @@ class ReportsPage(QWidget):
             raw_logs = self.db.list_attendance_logs(
                 start_date=start_str,
                 end_date=end_str,
-                department_id=self.dept_combo.currentData(),
+                department_id=self._selected_dept_id,
                 limit=50000,
             )
             out_path = export_attendance_excel(
