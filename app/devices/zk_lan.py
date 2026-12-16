@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from app.config import vietnamese_to_ascii
 from app.database.db import Database
 
 try:
@@ -201,23 +202,29 @@ class DeviceConnector:
         return {"total": len(payload), "inserted": inserted, "duplicates": duplicates}
 
     def download_users(self, device: dict[str, Any]) -> dict[str, int]:
-        """Tải danh sách nhân viên từ máy chấm công về phần mềm."""
+        """Tải danh sách nhân viên từ máy chấm công về lưu trên máy tính (khóa cố định ID chấm công)."""
         mode = str(device.get("connection_mode") or "LAN").upper()
         depts = self.db.list_departments()
         scheds = self.db.list_schedules()
         default_dept_id = depts[0]["id"] if depts else None
         default_sched_id = scheds[0]["id"] if scheds else None
 
+        if mode == "ADMS":
+            raise ValueError(
+                "Máy chấm công ở chế độ ADMS sẽ tự đẩy danh sách nhân viên (OPERLOG) khi bật ADMS Server. "
+                "Để tải chủ động ngay lập tức, vui lòng chọn máy kết nối LAN (cổng 4370) hoặc máy Giả lập."
+            )
+
         if mode == "SIMULATOR":
             demo_users = [
-                ("1011", "Nguyễn Thị Kim Ngân", "00102991"),
-                ("1012", "Trịnh Văn Quyết", "00102992"),
+                (11, "1011", "Nguyen Thi Kim Ngan", "00102991"),
+                (12, "1012", "Trinh Van Quyet", "00102992"),
             ]
             created = 0
             updated = 0
-            for uid, name, card in demo_users:
+            for duid, pin, name, card in demo_users:
                 _, is_new = self.db.upsert_employee_from_device(
-                    uid, name, card, default_dept_id, default_sched_id
+                    pin, name, card, default_dept_id, default_sched_id, device_uid=duid
                 )
                 if is_new:
                     created += 1
@@ -244,6 +251,7 @@ class DeviceConnector:
                     str(u.card or ""),
                     default_dept_id,
                     default_sched_id,
+                    device_uid=int(getattr(u, "uid", 0) or 0) or None,
                 )
                 if is_new:
                     created += 1
@@ -263,12 +271,23 @@ class DeviceConnector:
             except Exception:
                 pass
 
-    def upload_employees(self, device: dict[str, Any], employees: list[dict[str, Any]]) -> int:
-        """Đẩy danh sách nhân viên từ phần mềm lên máy chấm công."""
+    def upload_employees(
+        self,
+        device: dict[str, Any],
+        employees: list[dict[str, Any]],
+        adms_server=None,
+    ) -> int:
+        """Đẩy ngược danh sách nhân viên (Họ tên/Tên chấm công, Mã thẻ theo ID chấm công cố định) lên máy chấm công.
+
+        Bảo toàn tuyệt đối UID nội bộ, mật khẩu, quyền và dữ liệu vân tay/khuôn mặt đã đăng ký trên máy!
+        """
         if not employees:
             return 0
         mode = str(device.get("connection_mode") or "LAN").upper()
+        emp_ids = [int(e["id"]) for e in employees if e.get("id") is not None]
+
         if mode == "SIMULATOR":
+            self.db.mark_employees_synced(emp_ids)
             self.db.update_device_runtime_status(
                 device["id"],
                 status="Online (Giả lập)",
@@ -277,28 +296,76 @@ class DeviceConnector:
             )
             return len(employees)
 
+        if mode == "ADMS":
+            sn = str(device.get("serial_number") or "").strip()
+            if not sn:
+                raise ValueError("Thiết bị ADMS chưa có số Serial (SN).")
+            if adms_server is None or not adms_server.is_running:
+                raise RuntimeError(
+                    "ADMS Push Server chưa chạy. Vui lòng khởi động ADMS Server trước khi đẩy lệnh cập nhật nhân viên."
+                )
+            for idx, emp in enumerate(employees, start=1):
+                enroll_str = str(emp["enroll_id"]).strip()
+                ascii_name = vietnamese_to_ascii(emp.get("attendance_name") or emp.get("full_name") or enroll_str)
+                card_str = str(emp.get("card_no") or "").strip()
+                cmd = f"C:{int(datetime.now().timestamp()) + idx}:DATA UPDATE USERINFO PIN={enroll_str}\tName={ascii_name}\tCard={card_str}"
+                adms_server.queue_command(sn, cmd)
+            self.db.mark_employees_synced(emp_ids)
+            return len(employees)
+
         conn = self._connect_zk(device)
         try:
             conn.disable_device()
+            existing_users = conn.get_users() or []
+            existing_by_pin = {str(u.user_id).strip(): u for u in existing_users}
+            next_uid = max((int(getattr(u, "uid", 0) or 0) for u in existing_users), default=0) + 1
+
             uploaded = 0
-            for idx, emp in enumerate(employees, start=1):
+            uid_map: dict[str, int] = {}
+            for emp in employees:
                 enroll_str = str(emp["enroll_id"]).strip()
-                uid = int(enroll_str) if enroll_str.isdigit() else idx
-                card_int = int(emp["card_no"]) if str(emp.get("card_no") or "").isdigit() else 0
-                # Máy chấm công thường giới hạn tên ASCII / độ dài ~24 ký tự
-                name = str(emp["full_name"] or enroll_str)[:24]
+                existing_u = existing_by_pin.get(enroll_str)
+
+                if existing_u is not None:
+                    # Giữ nguyên UID, quyền quản trị, mật khẩu, nhóm để không làm mất vân tay/khuôn mặt
+                    uid = int(existing_u.uid)
+                    privilege = int(getattr(existing_u, "privilege", 0) or 0)
+                    password = str(getattr(existing_u, "password", "") or "")
+                    group_id = str(getattr(existing_u, "group_id", "") or "")
+                else:
+                    saved_uid = emp.get("device_uid")
+                    if saved_uid and int(saved_uid) > 0:
+                        uid = int(saved_uid)
+                    else:
+                        uid = next_uid
+                        next_uid += 1
+                    privilege = 0
+                    password = ""
+                    group_id = ""
+
+                card_str = str(emp.get("card_no") or "").strip()
+                card_int = int(card_str) if card_str.isdigit() else 0
+                # Chuyển tên chấm công sang ASCII không dấu <= 24 ký tự để màn hình Ronald Jack hiển thị chuẩn
+                ascii_name = vietnamese_to_ascii(emp.get("attendance_name") or emp.get("full_name") or enroll_str)
+
                 conn.set_user(
                     uid=uid,
-                    name=name,
-                    privilege=0,
-                    password="",
-                    group_id="",
+                    name=ascii_name,
+                    privilege=privilege,
+                    password=password,
+                    group_id=group_id,
                     user_id=enroll_str,
                     card=card_int,
                 )
+                uid_map[enroll_str] = uid
                 uploaded += 1
+
+            self.db.mark_employees_synced(emp_ids, uid_map=uid_map)
             self.db.update_device_runtime_status(
-                device["id"], status="Đã kết nối (LAN)", update_sync_time=True
+                device["id"],
+                status="Đã kết nối (LAN)",
+                user_count=max(len(existing_users), len(uid_map)),
+                update_sync_time=True,
             )
             return uploaded
         finally:

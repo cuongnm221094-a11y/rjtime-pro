@@ -36,6 +36,8 @@ def test_mainwindow_ribbon_and_mdi_pages(tmp_path: Path) -> None:
 
     assert win.workspace_tabs.count() == 6
     assert win.employees_page.emp_table.rowCount() == 10
+    assert win.employees_page.ed_enroll.isReadOnly() is True
+    assert win.employees_page.device_combo.count() == 3
     assert win.reports_page.emp_checklist.count() == 10
     assert win.reports_page.sum_table.rowCount() == 10
     assert win.reports_page.mat_table.rowCount() == 10

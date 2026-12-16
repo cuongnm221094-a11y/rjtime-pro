@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
 
-from app.config import DEFAULT_DB_PATH, ensure_directories
+from app.config import DEFAULT_DB_PATH, ensure_directories, vietnamese_to_ascii
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -69,15 +69,18 @@ CREATE TABLE IF NOT EXISTS schedules (
 
 CREATE TABLE IF NOT EXISTS employees (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    enroll_id TEXT NOT NULL UNIQUE,      -- Mã chấm công trên máy (PIN / UserID)
+    enroll_id TEXT NOT NULL UNIQUE,      -- Mã chấm công trên máy (ID cố định, không đổi)
     emp_code TEXT NOT NULL UNIQUE,       -- Mã nhân viên nội bộ (NV001)
-    full_name TEXT NOT NULL,
+    full_name TEXT NOT NULL,             -- Họ và tên đầy đủ (có dấu)
+    attendance_name TEXT DEFAULT '',     -- Tên hiển thị trên máy chấm công (không dấu <= 24 ký tự)
     department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
     position TEXT DEFAULT 'Nhân viên',
     card_no TEXT DEFAULT '',
     schedule_id INTEGER REFERENCES schedules(id) ON DELETE SET NULL,
     hire_date TEXT DEFAULT '',
     active INTEGER NOT NULL DEFAULT 1,
+    device_uid INTEGER DEFAULT NULL,     -- UID nội bộ trên máy chấm công để bảo toàn vân tay
+    needs_device_sync INTEGER NOT NULL DEFAULT 0, -- 1 nếu vừa sửa tên/thẻ cần đẩy lên máy
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -196,9 +199,26 @@ class Database:
     def _init_db(self) -> None:
         with self.connection() as conn:
             conn.executescript(SCHEMA_SQL)
-            conn.execute(
-                "INSERT OR IGNORE INTO company_info (id) VALUES (1)"
-            )
+            conn.execute("INSERT OR IGNORE INTO company_info (id) VALUES (1)")
+            # Tự động nâng cấp cột mới cho CSDL từ phiên bản cũ (v1.x / v2.0)
+            existing_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(employees)").fetchall()
+            }
+            if "attendance_name" not in existing_cols:
+                conn.execute("ALTER TABLE employees ADD COLUMN attendance_name TEXT DEFAULT ''")
+            if "device_uid" not in existing_cols:
+                conn.execute("ALTER TABLE employees ADD COLUMN device_uid INTEGER DEFAULT NULL")
+            if "needs_device_sync" not in existing_cols:
+                conn.execute("ALTER TABLE employees ADD COLUMN needs_device_sync INTEGER NOT NULL DEFAULT 0")
+            # Điền sẵn attendance_name không dấu cho nhân viên cũ nếu đang rỗng
+            rows = conn.execute(
+                "SELECT id, full_name FROM employees WHERE COALESCE(attendance_name, '') = ''"
+            ).fetchall()
+            for r in rows:
+                conn.execute(
+                    "UPDATE employees SET attendance_name = ? WHERE id = ?",
+                    (vietnamese_to_ascii(r["full_name"]), r["id"]),
+                )
 
     # ------------------------------------------------------------------
     # Backup / Restore
@@ -379,8 +399,10 @@ class Database:
             clauses.append("e.active = 1")
         if search.strip():
             kw = f"%{search.strip()}%"
-            clauses.append("(e.enroll_id LIKE ? OR e.emp_code LIKE ? OR e.full_name LIKE ? OR e.card_no LIKE ?)")
-            params.extend([kw, kw, kw, kw])
+            clauses.append(
+                "(e.enroll_id LIKE ? OR e.emp_code LIKE ? OR e.full_name LIKE ? OR e.attendance_name LIKE ? OR e.card_no LIKE ?)"
+            )
+            params.extend([kw, kw, kw, kw, kw])
 
         sql = f"""
             SELECT e.*,
@@ -408,19 +430,86 @@ class Database:
             return dict(row) if row else None
 
     def save_employee(self, data: dict[str, Any], employee_id: int | None = None) -> int:
-        fields = [
-            "enroll_id", "emp_code", "full_name", "department_id",
-            "position", "card_no", "schedule_id", "hire_date", "active",
-        ]
-        values = [data.get(f) for f in fields]
+        full_name = str(data.get("full_name") or "").strip()
+        raw_att_name = str(data.get("attendance_name") or "").strip()
+        att_name = vietnamese_to_ascii(raw_att_name or full_name)
+
         with self.connection() as conn:
             if employee_id:
-                set_clause = ", ".join(f"{f} = ?" for f in fields)
-                conn.execute(f"UPDATE employees SET {set_clause} WHERE id = ?", (*values, employee_id))
+                existing = conn.execute("SELECT * FROM employees WHERE id = ?", (employee_id,)).fetchone()
+                if not existing:
+                    raise ValueError(f"Không tìm thấy nhân viên ID={employee_id}")
+                # KHÓA CỨNG ID CHẤM CÔNG: tuyệt đối không cho thay đổi enroll_id khi sửa nhân viên
+                if "enroll_id" in data and str(data["enroll_id"]).strip() != str(existing["enroll_id"]).strip():
+                    raise ValueError(
+                        f"Không thể thay đổi ID chấm công ({existing['enroll_id']}). "
+                        "Chỉ được phép sửa Mã nhân viên, Họ và tên, Tên chấm công và các thông tin khác."
+                    )
+
+                new_emp_code = str(data.get("emp_code", existing["emp_code"])).strip()
+                new_card = str(data.get("card_no", existing["card_no"]) or "").strip()
+                # Tự động cập nhật attendance_name nếu đổi full_name mà người dùng không tự gõ attendance_name khác
+                if not raw_att_name or raw_att_name == existing["attendance_name"]:
+                    if full_name != existing["full_name"] and raw_att_name == existing["attendance_name"]:
+                        att_name = vietnamese_to_ascii(full_name)
+
+                changed_for_device = (
+                    full_name != existing["full_name"]
+                    or att_name != (existing["attendance_name"] or "")
+                    or new_card != (existing["card_no"] or "")
+                )
+                needs_sync = 1 if (changed_for_device or existing["needs_device_sync"]) else 0
+
+                conn.execute(
+                    """
+                    UPDATE employees
+                    SET emp_code = ?, full_name = ?, attendance_name = ?, department_id = ?,
+                        position = ?, card_no = ?, schedule_id = ?, hire_date = ?, active = ?,
+                        needs_device_sync = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        new_emp_code,
+                        full_name,
+                        att_name,
+                        data.get("department_id", existing["department_id"]),
+                        str(data.get("position", existing["position"]) or "").strip(),
+                        new_card,
+                        data.get("schedule_id", existing["schedule_id"]),
+                        str(data.get("hire_date", existing["hire_date"]) or "").strip(),
+                        int(data.get("active", existing["active"])),
+                        needs_sync,
+                        employee_id,
+                    ),
+                )
                 return employee_id
-            placeholders = ", ".join("?" for _ in fields)
-            cols = ", ".join(fields)
-            cur = conn.execute(f"INSERT INTO employees ({cols}) VALUES ({placeholders})", values)
+
+            enroll_str = str(data.get("enroll_id") or "").strip()
+            if not enroll_str:
+                raise ValueError("ID chấm công không được để trống.")
+            needs_sync = int(data.get("needs_device_sync", 1))
+            cur = conn.execute(
+                """
+                INSERT INTO employees (
+                    enroll_id, emp_code, full_name, attendance_name, department_id,
+                    position, card_no, schedule_id, hire_date, active, device_uid, needs_device_sync
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    enroll_str,
+                    str(data.get("emp_code") or "").strip(),
+                    full_name,
+                    att_name,
+                    data.get("department_id"),
+                    str(data.get("position") or "Nhân viên").strip(),
+                    str(data.get("card_no") or "").strip(),
+                    data.get("schedule_id"),
+                    str(data.get("hire_date") or "").strip(),
+                    int(data.get("active", 1)),
+                    data.get("device_uid"),
+                    needs_sync,
+                ),
+            )
             return int(cur.lastrowid)
 
     def upsert_employee_from_device(
@@ -430,45 +519,88 @@ class Database:
         card_no: str = "",
         default_department_id: int | None = None,
         default_schedule_id: int | None = None,
+        device_uid: int | None = None,
     ) -> tuple[int, bool]:
-        """Thêm mới nhân viên từ máy chấm công nếu chưa có, hoặc cập nhật tên/thẻ."""
+        """Tải nhân viên từ máy chấm công về lưu trên máy tính (khóa cố định enroll_id)."""
         enroll_str = str(enroll_id).strip()
+        dev_name = str(full_name or "").strip()
+        dev_card = str(card_no or "").strip()
         existing = self.get_employee_by_enroll_id(enroll_str)
+
         if existing:
-            new_name = full_name.strip() or existing["full_name"]
-            new_card = str(card_no or "").strip() or existing["card_no"]
+            # Bảo toàn Họ và tên có dấu nếu người dùng đã tùy chỉnh trên máy tính
+            keep_local_name = bool(existing.get("needs_device_sync")) or (
+                existing["full_name"]
+                and not existing["full_name"].startswith("Nhân viên ")
+                and vietnamese_to_ascii(existing["full_name"]) == vietnamese_to_ascii(dev_name)
+            )
+            new_full_name = existing["full_name"] if keep_local_name else (dev_name or existing["full_name"])
+            new_att_name = (
+                existing["attendance_name"]
+                if existing.get("needs_device_sync")
+                else (vietnamese_to_ascii(dev_name) or existing.get("attendance_name") or vietnamese_to_ascii(new_full_name))
+            )
+            new_card = existing["card_no"] if existing.get("needs_device_sync") else (dev_card or existing["card_no"])
+            new_uid = device_uid if device_uid is not None else existing.get("device_uid")
+
             with self.connection() as conn:
                 conn.execute(
-                    "UPDATE employees SET full_name = ?, card_no = ? WHERE id = ?",
-                    (new_name, new_card, existing["id"]),
+                    """
+                    UPDATE employees
+                    SET full_name = ?, attendance_name = ?, card_no = ?, device_uid = ?
+                    WHERE id = ?
+                    """,
+                    (new_full_name, new_att_name, new_card, new_uid, existing["id"]),
                 )
             return int(existing["id"]), False
 
         emp_code = f"NV{enroll_str.zfill(4)}"
         with self.connection() as conn:
-            # Đảm bảo emp_code không trùng
             suffix = 1
             candidate = emp_code
             while conn.execute("SELECT 1 FROM employees WHERE emp_code = ?", (candidate,)).fetchone():
                 candidate = f"{emp_code}_{suffix}"
                 suffix += 1
 
+            display_name = dev_name or f"Nhân viên {enroll_str}"
             cur = conn.execute(
                 """
-                INSERT INTO employees (enroll_id, emp_code, full_name, department_id, position, card_no, schedule_id, hire_date, active)
-                VALUES (?, ?, ?, ?, 'Nhân viên', ?, ?, ?, 1)
+                INSERT INTO employees (
+                    enroll_id, emp_code, full_name, attendance_name, department_id,
+                    position, card_no, schedule_id, hire_date, active, device_uid, needs_device_sync
+                )
+                VALUES (?, ?, ?, ?, ?, 'Nhân viên', ?, ?, ?, 1, ?, 0)
                 """,
                 (
                     enroll_str,
                     candidate,
-                    full_name.strip() or f"Nhân viên {enroll_str}",
+                    display_name,
+                    vietnamese_to_ascii(display_name),
                     default_department_id,
-                    str(card_no or "").strip(),
+                    dev_card,
                     default_schedule_id,
                     datetime.now().strftime("%Y-%m-%d"),
+                    device_uid,
                 ),
             )
             return int(cur.lastrowid), True
+
+    def mark_employees_synced(self, employee_ids: list[int], uid_map: dict[str, int] | None = None) -> None:
+        """Đánh dấu danh sách nhân viên đã đẩy thành công lên máy chấm công."""
+        if not employee_ids:
+            return
+        with self.connection() as conn:
+            placeholders = ", ".join("?" for _ in employee_ids)
+            conn.execute(
+                f"UPDATE employees SET needs_device_sync = 0 WHERE id IN ({placeholders})",
+                employee_ids,
+            )
+            if uid_map:
+                for enroll_id, uid in uid_map.items():
+                    conn.execute(
+                        "UPDATE employees SET device_uid = ? WHERE enroll_id = ?",
+                        (int(uid), str(enroll_id).strip()),
+                    )
 
     def delete_employee(self, employee_id: int) -> None:
         with self.connection() as conn:

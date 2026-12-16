@@ -41,6 +41,8 @@ def test_database_seed_and_backup(tmp_path: Path) -> None:
 
 
 def test_simulator_lan_connector(tmp_path: Path) -> None:
+    import pytest
+
     db = Database(tmp_path / "sim.db")
     seed_demo_data(db)
     connector = DeviceConnector(db)
@@ -53,9 +55,40 @@ def test_simulator_lan_connector(tmp_path: Path) -> None:
     res_att = connector.download_attendance(sim_dev)
     assert res_att["total"] > 0
 
+    # 1. Tải nhân viên từ máy chấm công về lưu trên máy tính
     res_usr = connector.download_users(sim_dev)
     assert res_usr["created"] == 2
     assert len(db.list_employees()) == 12
+
+    emp = db.get_employee_by_enroll_id("1011")
+    assert emp is not None
+    assert emp["needs_device_sync"] == 0
+
+    # 2. Cố tình thay đổi ID chấm công -> PHẢI bị chặn!
+    with pytest.raises(ValueError):
+        db.save_employee({"enroll_id": "9999", "emp_code": "KD011", "full_name": "Nguyễn Thị Kim Ngân"}, employee_id=emp["id"])
+
+    # 3. Chỉnh sửa Mã nhân viên và Họ và tên (giữ nguyên ID chấm công 1011)
+    db.save_employee(
+        {
+            "emp_code": "KD-011",
+            "full_name": "Đặng Thị Kim Ngân",
+            "card_no": "00102991",
+        },
+        employee_id=emp["id"],
+    )
+    edited = db.get_employee(emp["id"])
+    assert edited["enroll_id"] == "1011"
+    assert edited["emp_code"] == "KD-011"
+    assert edited["full_name"] == "Đặng Thị Kim Ngân"
+    assert edited["attendance_name"] == "Dang Thi Kim Ngan"
+    assert edited["needs_device_sync"] == 1
+
+    # 4. Đẩy ngược nhân viên vừa sửa lên máy chấm công -> cờ đồng bộ về 0
+    uploaded = connector.upload_employees(sim_dev, [edited])
+    assert uploaded == 1
+    after_push = db.get_employee(emp["id"])
+    assert after_push["needs_device_sync"] == 0
 
     synced_ts = connector.sync_device_time(sim_dev)
     assert len(synced_ts) == 19

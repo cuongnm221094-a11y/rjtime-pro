@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from app.config import LEAVE_TYPES
+from app.config import LEAVE_TYPES, vietnamese_to_ascii
 
 
 def _make_buttons(dialog: QDialog) -> QDialogButtonBox:
@@ -114,16 +114,32 @@ class EmployeeDialog(QDialog):
         parent=None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Cập nhật nhân viên" if emp else "Thêm nhân viên mới")
-        self.setMinimumWidth(460)
+        self._is_edit = emp is not None
+        self.setWindowTitle("Cập nhật thông tin nhân viên" if emp else "Thêm nhân viên mới")
+        self.setMinimumWidth(490)
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
         self.enroll_edit = QLineEdit(str((emp or {}).get("enroll_id", "")))
-        self.enroll_edit.setPlaceholderText("VD: 1001 (trùng ID trên máy chấm công)")
+        if self._is_edit:
+            self.enroll_edit.setReadOnly(True)
+            self.enroll_edit.setStyleSheet("background-color: #E2E8F0; color: #475569; font-weight: 700;")
+            self.enroll_edit.setToolTip("ID chấm công cố định theo máy chấm công, không thể thay đổi.")
+        else:
+            self.enroll_edit.setPlaceholderText("VD: 1001 (trùng ID trên máy chấm công)")
+
         self.code_edit = QLineEdit((emp or {}).get("emp_code", ""))
         self.code_edit.setPlaceholderText("VD: NV001")
         self.name_edit = QLineEdit((emp or {}).get("full_name", ""))
+        self.att_name_edit = QLineEdit(
+            (emp or {}).get("attendance_name") or vietnamese_to_ascii((emp or {}).get("full_name", ""))
+        )
+        self.att_name_edit.setMaxLength(24)
+        self.att_name_edit.setPlaceholderText("Tên không dấu hiển thị trên máy chấm công (tối đa 24 ký tự)")
+        self._att_name_custom = False
+        self.att_name_edit.textEdited.connect(self._on_att_name_edited)
+        self.name_edit.textEdited.connect(self._on_full_name_edited)
+
         self.pos_edit = QLineEdit((emp or {}).get("position", "Nhân viên"))
         self.card_edit = QLineEdit((emp or {}).get("card_no", ""))
 
@@ -156,9 +172,11 @@ class EmployeeDialog(QDialog):
         self.active_chk = QCheckBox("Đang làm việc")
         self.active_chk.setChecked(bool((emp or {}).get("active", 1)))
 
-        form.addRow("Mã chấm công (ID máy) *:", self.enroll_edit)
+        enroll_label = "ID chấm công (Cố định):" if self._is_edit else "ID chấm công (ID máy) *:"
+        form.addRow(enroll_label, self.enroll_edit)
         form.addRow("Mã nhân viên *:", self.code_edit)
         form.addRow("Họ và tên *:", self.name_edit)
+        form.addRow("Tên trên máy (không dấu):", self.att_name_edit)
         form.addRow("Phòng ban:", self.dept_combo)
         form.addRow("Chức vụ:", self.pos_edit)
         form.addRow("Mã thẻ cảm ứng:", self.card_edit)
@@ -169,17 +187,27 @@ class EmployeeDialog(QDialog):
         layout.addLayout(form)
         layout.addWidget(_make_buttons(self))
 
+    def _on_att_name_edited(self) -> None:
+        self._att_name_custom = bool(self.att_name_edit.text().strip())
+
+    def _on_full_name_edited(self, text: str) -> None:
+        if not self._att_name_custom:
+            self.att_name_edit.setText(vietnamese_to_ascii(text))
+
     def accept(self) -> None:
         if not self.enroll_edit.text().strip() or not self.code_edit.text().strip() or not self.name_edit.text().strip():
-            QMessageBox.warning(self, "Thiếu thông tin", "Vui lòng nhập Mã chấm công, Mã NV và Họ tên.")
+            QMessageBox.warning(self, "Thiếu thông tin", "Vui lòng nhập ID chấm công, Mã NV và Họ tên.")
             return
         super().accept()
 
     def get_data(self) -> dict[str, Any]:
+        full_name = self.name_edit.text().strip()
+        att_name = self.att_name_edit.text().strip() or vietnamese_to_ascii(full_name)
         return {
             "enroll_id": self.enroll_edit.text().strip(),
             "emp_code": self.code_edit.text().strip(),
-            "full_name": self.name_edit.text().strip(),
+            "full_name": full_name,
+            "attendance_name": vietnamese_to_ascii(att_name),
             "department_id": self.dept_combo.currentData(),
             "position": self.pos_edit.text().strip(),
             "card_no": self.card_edit.text().strip(),

@@ -377,8 +377,8 @@ class DevicesPage(QWidget):
             return
 
         def job() -> str:
-            count = self.connector.upload_employees(dev, emps)
-            return f"Đã đẩy thành công {count} nhân viên lên máy '{dev['name']}'."
+            count = self.connector.upload_employees(dev, emps, adms_server=self.adms_server)
+            return f"Đã đẩy thành công {count} nhân viên lên máy '{dev['name']}' (bảo toàn ID chấm công & vân tay)."
 
         self._run_bg(job)
 

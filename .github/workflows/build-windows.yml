@@ -59,12 +59,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF -like "refs/tags/*") { $env:GITHUB_REF_NAME } else { "v2.0.0" }
+          $tag = if ($env:GITHUB_REF -like "refs/tags/*") { $env:GITHUB_REF_NAME } else { "v2.1.0" }
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag RJTimePro-Windows-x64.zip --clobber
           } else {
             gh release create $tag RJTimePro-Windows-x64.zip `
-              --title "RJTime Pro $tag — Giao diện Ronald Jack Pro (Windows x64)" `
-              --notes "Phiên bản v2.0.0 với giao diện **Ribbon 6 tab phong cách Ronald Jack Pro** (Office Blue), mở nhiều tab làm việc song song, màn hình Xem công có cây Phòng ban + tích chọn Nhân viên. Tải file **RJTimePro-Windows-x64.zip**, giải nén và chạy trực tiếp **RJTimePro.exe**."
+              --title "RJTime Pro $tag — Quản lý & Đồng bộ Nhân viên 2 chiều (Windows x64)" `
+              --notes "Phiên bản v2.1.0 bổ sung hoàn chỉnh **Quản lý Nhân viên & Đồng bộ 2 chiều với máy chấm công**: tải danh sách nhân sự từ máy chấm công lưu SQLite trên PC, khóa cứng **ID chấm công** không cho sửa, cho phép sửa **Mã NV / Họ và tên / Tên hiển thị trên máy (tự bỏ dấu)** ngay tại chỗ và **đẩy ngược lên máy chấm công** (bảo toàn vân tay/khuôn mặt). Tải file **RJTimePro-Windows-x64.zip**, giải nén và chạy **RJTimePro.exe**."
           }

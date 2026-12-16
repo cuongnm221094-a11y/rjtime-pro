@@ -96,7 +96,7 @@ class MainWindow(QMainWindow):
         # Khởi tạo 6 trang chức năng (mở theo yêu cầu giống MDI của Ronald Jack Pro)
         self.dashboard_page = DashboardPage(self.db)
         self.devices_page = DevicesPage(self.db, self.adms_server)
-        self.employees_page = EmployeesPage(self.db)
+        self.employees_page = EmployeesPage(self.db, self.adms_server)
         self.shifts_page = ShiftsPage(self.db)
         self.attendance_page = AttendancePage(self.db)
         self.reports_page = ReportsPage(self.db)
@@ -204,11 +204,11 @@ class MainWindow(QMainWindow):
             self._switch_page(1)
             self.devices_page._download_attendance()
         elif action_id == "quick_download_users":
-            self._switch_page(1)
-            self.devices_page._download_users()
+            self._switch_page(2)
+            self.employees_page._download_users_from_device()
         elif action_id == "quick_upload_users":
-            self._switch_page(1)
-            self.devices_page._upload_users()
+            self._switch_page(2)
+            self.employees_page._upload_checked_employees()
         elif action_id == "quick_sync_time":
             self._switch_page(1)
             self.devices_page._sync_time()

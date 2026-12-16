@@ -226,6 +226,7 @@ def seed_demo_data(db: Database, force: bool = False) -> bool:
                 "schedule_id": sched_id,
                 "hire_date": "2024-01-15",
                 "active": 1,
+                "needs_device_sync": 0,
             }
         )
         emp_ids[enroll_id] = eid

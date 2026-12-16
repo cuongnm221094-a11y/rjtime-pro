@@ -4,11 +4,23 @@ from __future__ import annotations
 
 import os
 import sys
+import unicodedata
 from pathlib import Path
 
 APP_NAME = "RJTime Pro"
 APP_SUBTITLE = "Phần Mềm Quản Lý Chấm Công (Chuẩn Ronald Jack Pro)"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
+
+
+def vietnamese_to_ascii(text: str, max_len: int = 24) -> str:
+    """Chuyển tên tiếng Việt có dấu sang không dấu ASCII (chuẩn hiển thị trên màn hình máy Ronald Jack)."""
+    if not text:
+        return ""
+    replaced = text.replace("đ", "d").replace("Đ", "D")
+    normalized = unicodedata.normalize("NFKD", replaced)
+    ascii_str = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    cleaned = " ".join(ascii_str.encode("ascii", "ignore").decode("ascii").split())
+    return cleaned[:max_len]
 
 # Xác định thư mục gốc ứng dụng (hỗ trợ cả chạy script và đóng gói PyInstaller .exe)
 if getattr(sys, "frozen", False):
